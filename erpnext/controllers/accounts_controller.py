@@ -659,6 +659,13 @@ class AccountsController(TransactionBase):
 			self.calculate_commission()
 			self.calculate_contribution()
 
+		if self.doctype in (
+			"Purchase Order",
+			"Purchase Receipt",
+			"Purchase Invoice",
+		):
+			self.calculate_commission()
+
 	def validate_date_with_fiscal_year(self):
 		date_field = None
 		if self.meta.get_field("posting_date"):
