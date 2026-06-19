@@ -414,7 +414,11 @@ class SalesOrder(SellingController):
 	def validate_with_previous_doc(self):
 		super().validate_with_previous_doc(
 			{
-				"Quotation": {"ref_dn_field": "prevdoc_docname", "compare_fields": [["company", "="]]},
+				"Quotation": {
+					"ref_dn_field": "prevdoc_docname",
+					"compare_fields": [["company", "="]],
+					"check_docstatus": True,
+				},
 				"Quotation Item": {
 					"ref_dn_field": "quotation_item",
 					"compare_fields": [["item_code", "="], ["uom", "="], ["conversion_factor", "="]],
@@ -511,17 +515,28 @@ class SalesOrder(SellingController):
 			project.update_sales_amount()
 			project.db_update()
 
-	def check_credit_limit(self):
+	def check_credit_limit(self, extra_amount: float = 0, raise_exception: bool = True) -> bool:
 		# if bypass credit limit check is set to true (1) at sales order level,
 		# then we need not to check credit limit and vise versa
-		if not cint(
+		if cint(
 			frappe.db.get_value(
 				"Customer Credit Limit",
 				{"parent": self.customer, "parenttype": "Customer", "company": self.company},
 				"bypass_credit_limit_check",
 			)
 		):
-			check_credit_limit(self.customer, self.company)
+			return False
+
+		credit_controller_role = frappe.get_single_value(
+			"Accounts Settings", "credit_controller_for_sales_order"
+		)
+		return check_credit_limit(
+			self.customer,
+			self.company,
+			extra_amount=extra_amount,
+			credit_controller_role=credit_controller_role,
+			raise_exception=raise_exception,
+		)
 
 	def check_nextdoc_docstatus(self):
 		linked_invoices = frappe.get_all(

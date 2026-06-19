@@ -248,6 +248,7 @@ class TestCustomer(ERPNextTestSuite):
 		if not credit_limit:
 			set_credit_limit("_Test Customer", "_Test Company", outstanding_amt - 50)
 
+		# credit limit is enforced on submit; drafts only warn via the JS confirmation
 		# Sales Order
 		so = make_sales_order(do_not_submit=True)
 		self.assertRaises(frappe.ValidationError, so.submit)
