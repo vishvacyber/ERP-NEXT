@@ -5,6 +5,7 @@ import json
 
 import frappe
 from frappe import _, bold
+from frappe.query_builder.functions import Sum
 from frappe.utils import cint, cstr, flt, get_link_to_form, getdate
 
 import erpnext
@@ -308,27 +309,52 @@ class StockController(AccountsController):
 			validate_warehouse_company(w, self.company)
 
 	def update_billing_percentage(self, update_modified=True):
-		target_ref_field = "amount"
+		args = {
+			"target_dt": self.doctype + " Item",
+			"target_parent_dt": self.doctype,
+			"target_parent_field": "per_billed",
+			"target_ref_field": "amount",
+			"target_field": "billed_amt",
+			"name": self.name,
+		}
+
 		if self.doctype == "Delivery Note":
-			total_amount = total_returned = 0
-			for item in self.items:
-				total_amount += flt(item.amount)
-				total_returned += flt(item.returned_qty * item.rate)
+			quantity_based_billing = (
+				frappe.db.get_single_value("Selling Settings", "delivery_note_billing_based_on") == "Qty"
+			)
 
-			if total_returned < total_amount:
-				target_ref_field = {"SUB": ["amount", {"MUL": ["returned_qty", "rate"]}], "as": "ref_amount"}
+			if quantity_based_billing:
+				total_qty = total_invoiced_qty = 0
+				invoiced_qty_map = self.get_invoiced_qty_map()
+				for item in self.items:
+					total_qty += flt(item.qty) - flt(item.returned_qty)
+					total_invoiced_qty += flt(invoiced_qty_map.get(item.name, 0))
 
-		self._update_percent_field(
-			{
-				"target_dt": self.doctype + " Item",
-				"target_parent_dt": self.doctype,
-				"target_parent_field": "per_billed",
-				"target_ref_field": target_ref_field,
-				"target_field": "billed_amt",
-				"name": self.name,
-			},
-			update_modified,
-		)
+				args["billing_percentage"] = (total_invoiced_qty / total_qty * 100) if total_qty > 0 else 0
+			else:
+				total_amount = total_returned = 0
+				for item in self.items:
+					total_amount += flt(item.amount)
+					total_returned += flt(item.returned_qty * item.rate)
+
+				if total_returned < total_amount:
+					args["target_ref_field"] = {
+						"SUB": ["amount", {"MUL": ["returned_qty", "rate"]}],
+						"as": "ref_amount",
+					}
+
+		self._update_percent_field(args, update_modified)
+
+	def get_invoiced_qty_map(self):
+		SalesInvoiceItem = frappe.qb.DocType("Sales Invoice Item")
+		rows = (
+			frappe.qb.from_(SalesInvoiceItem)
+			.select(SalesInvoiceItem.dn_detail, Sum(SalesInvoiceItem.qty).as_("qty"))
+			.where((SalesInvoiceItem.delivery_note == self.name) & (SalesInvoiceItem.docstatus == 1))
+			.groupby(SalesInvoiceItem.dn_detail)
+		).run(as_dict=True)
+
+		return {row.dn_detail: flt(row.qty) for row in rows}
 
 	def validate_inspection(self):
 		from erpnext.stock.services.quality_inspection_service import QualityInspectionService

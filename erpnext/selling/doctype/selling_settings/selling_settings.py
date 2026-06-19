@@ -42,6 +42,7 @@ class SellingSettings(Document):
 		cust_master_name: DF.Literal["Customer Name", "Naming Series", "Auto Name"]
 		customer_group: DF.Link | None
 		deliver_secondary_items: DF.Check
+		delivery_note_billing_based_on: DF.Literal["Qty", "Amount"]
 		dn_required: DF.Literal["No", "Yes"]
 		dont_reserve_sales_order_qty_on_sales_return: DF.Check
 		editable_bundle_item_rates: DF.Check

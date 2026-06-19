@@ -37,6 +37,7 @@
   "allow_multiple_items",
   "allow_against_multiple_purchase_orders",
   "hide_tax_id",
+  "delivery_note_billing_based_on",
   "section_break_jcmi",
   "allow_sales_order_creation_for_expired_quotation",
   "dont_reserve_sales_order_qty_on_sales_return",
@@ -404,6 +405,14 @@
   {
    "fieldname": "transaction_naming_html",
    "fieldtype": "HTML"
+  },
+  {
+   "default": "Amount",
+   "description": "Determines how Delivery Note billing status is calculated. 'Amount' uses invoiced amount versus the total Delivery Note amount. 'Qty' uses delivered and invoiced quantities.",
+   "fieldname": "delivery_note_billing_based_on",
+   "fieldtype": "Select",
+   "label": "Delivery Note Billing Based On",
+   "options": "Qty\nAmount"
   }
  ],
  "grid_page_length": 50,
@@ -412,7 +421,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-04-29 11:05:48.836362",
+ "modified": "2026-06-19 15:10:47.583378",
  "modified_by": "Administrator",
  "module": "Selling",
  "name": "Selling Settings",

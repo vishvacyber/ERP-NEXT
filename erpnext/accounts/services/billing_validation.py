@@ -30,7 +30,7 @@ class BillingValidationService:
 
 		for row in ref_wise_billed_amount.values():
 			total_billed_amt = row.billed_amt
-			allowance = get_allowance_for(row.item_code, {}, None, None, "amount")[0]
+			allowance = get_allowance_for(row.item_code, {}, None, None, based_on)[0]
 			max_allowed_amt = flt(row.ref_amt * (100 + allowance) / 100)
 
 			if total_billed_amt < 0 and max_allowed_amt < 0:
@@ -49,7 +49,7 @@ class BillingValidationService:
 					overbilled_items.append(row)
 
 		if overbilled_items:
-			self.throw_overbill_exception(overbilled_items, precision)
+			self.throw_overbill_exception(overbilled_items, precision, based_on)
 
 		if is_overbilling_allowed and total_overbilled_amt > 0.1:
 			frappe.msgprint(
@@ -131,7 +131,12 @@ class BillingValidationService:
 			).run()
 		)
 
-	def throw_overbill_exception(self, overbilled_items: list, precision: int) -> None:
+	def throw_overbill_exception(self, overbilled_items: list, precision: int, based_on: str) -> None:
+		def format_limit(value):
+			if based_on == "qty":
+				return _("{0} Qty").format(flt(value, precision))
+			return fmt_money(value, precision=precision, currency=self.doc.currency)
+
 		message = (
 			_("<p>Cannot overbill for the following Items:</p>")
 			+ "<ul>"
@@ -139,9 +144,7 @@ class BillingValidationService:
 				_("<li>Item {0} in row(s) {1} billed more than {2}</li>").format(
 					frappe.bold(item.item_code),
 					", ".join(str(x) for x in item.rows),
-					frappe.bold(
-						fmt_money(item.max_allowed_amt, precision=precision, currency=self.doc.currency)
-					),
+					frappe.bold(format_limit(item.max_allowed_amt)),
 				)
 				for item in overbilled_items
 			)
