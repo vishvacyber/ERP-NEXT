@@ -271,29 +271,48 @@ def get_ref_item_dict(valid_items, ref_item_row):
 
 
 def get_already_returned_items(doc):
-	column = "child.item_code, sum(abs(child.qty)) as qty, sum(abs(child.stock_qty)) as stock_qty"
-	if doc.doctype in ["Purchase Invoice", "Purchase Receipt", "Subcontracting Receipt"]:
-		column += """, sum(abs(child.rejected_qty) * child.conversion_factor) as rejected_qty,
-			sum(abs(child.received_qty) * child.conversion_factor) as received_qty"""
+	from frappe.query_builder.functions import Abs, Sum
+
+	par = frappe.qb.DocType(doc.doctype)
+	child = frappe.qb.DocType(doc.doctype + " Item")
 
 	field = (
 		frappe.scrub(doc.doctype) + "_item"
 		if doc.doctype in ["Purchase Invoice", "Purchase Receipt", "Sales Invoice", "POS Invoice"]
 		else "dn_detail"
 	)
-	data = frappe.db.sql(
-		f"""
-		select {column}, child.{field}
-		from
-			`tab{doc.doctype} Item` child, `tab{doc.doctype}` par
-		where
-			child.parent = par.name and par.docstatus = 1
-			and par.is_return = 1 and par.return_against = %s
-		group by item_code, {field}
-	""",
-		doc.return_against,
-		as_dict=1,
+	child_field = getattr(child, field)
+
+	query = (
+		frappe.qb.from_(par)
+		.inner_join(child)
+		.on(child.parent == par.name)
+		.select(
+			child.item_code,
+			Sum(Abs(child.qty)).as_("qty"),
+			Sum(Abs(child.stock_qty)).as_("stock_qty"),
+			child_field,
+		)
+		.where(
+			(par.docstatus == 1)
+			& (par.is_return == 1)
+			& (par.return_against == doc.return_against)
+		)
+		.groupby(child.item_code, child_field)
 	)
+
+	if doc.doctype in ["Purchase Invoice", "Purchase Receipt", "Subcontracting Receipt"]:
+		query = query.select(
+			Sum(Abs(child.rejected_qty) * child.conversion_factor).as_("rejected_qty"),
+			Sum(Abs(child.received_qty) * child.conversion_factor).as_("received_qty"),
+		)
+
+	# For invoice doctypes, only count returns with matching update_stock so that
+	# rate-adjustment returns (update_stock=0) don't block stock returns (update_stock=1) and vice versa.
+	if doc.doctype in ["Sales Invoice", "Purchase Invoice"]:
+		query = query.where(par.update_stock == (1 if doc.get("update_stock") else 0))
+
+	data = query.run(as_dict=True)
 
 	items = {}
 
@@ -375,7 +394,7 @@ def get_returned_qty_map_for_purchase_flow(return_against, supplier, row_name, d
 	return _return_map
 
 
-def get_returned_qty_map_for_row(return_against, party, row_name, doctype):
+def get_returned_qty_map_for_row(return_against, party, row_name, doctype, update_stock=None):
 	child_doctype = doctype + " Item"
 	reference_field = "dn_detail" if doctype == "Delivery Note" else frappe.scrub(child_doctype)
 
@@ -405,16 +424,23 @@ def get_returned_qty_map_for_row(return_against, party, row_name, doctype):
 			]
 
 	# Used retrun against and supplier and is_retrun because there is an index added for it
+	filters = [
+		[doctype, "return_against", "=", return_against],
+		[doctype, party_type, "=", party],
+		[doctype, "docstatus", "=", 1],
+		[doctype, "is_return", "=", 1],
+		[child_doctype, reference_field, "=", row_name],
+	]
+
+	# For invoice doctypes, only count returns with matching update_stock so that
+	# rate-adjustment returns (update_stock=0) don't reduce the returnable qty for stock returns (update_stock=1).
+	if update_stock is not None and doctype in ("Sales Invoice", "Purchase Invoice"):
+		filters.append([doctype, "update_stock", "=", 1 if update_stock else 0])
+
 	data = frappe.get_all(
 		doctype,
 		fields=fields,
-		filters=[
-			[doctype, "return_against", "=", return_against],
-			[doctype, party_type, "=", party],
-			[doctype, "docstatus", "=", 1],
-			[doctype, "is_return", "=", 1],
-			[child_doctype, reference_field, "=", row_name],
-		],
+		filters=filters,
 	)
 
 	return data[0]
@@ -568,7 +594,11 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 
 		elif doctype == "Purchase Invoice":
 			returned_qty_map = get_returned_qty_map_for_row(
-				source_parent.name, source_parent.supplier, source_doc.name, doctype
+				source_parent.name,
+				source_parent.supplier,
+				source_doc.name,
+				doctype,
+				update_stock=source_parent.get("update_stock"),
 			)
 			target_doc.received_qty = -1 * flt(
 				source_doc.received_qty - (returned_qty_map.get("received_qty") or 0)
@@ -605,7 +635,11 @@ def make_return_doc(doctype: str, source_name: str, target_doc=None, return_agai
 				target_doc.warehouse = default_warehouse_for_sales_return
 		elif doctype == "Sales Invoice" or doctype == "POS Invoice":
 			returned_qty_map = get_returned_qty_map_for_row(
-				source_parent.name, source_parent.customer, source_doc.name, doctype
+				source_parent.name,
+				source_parent.customer,
+				source_doc.name,
+				doctype,
+				update_stock=source_parent.get("update_stock") if doctype == "Sales Invoice" else None,
 			)
 			target_doc.qty = -1 * flt(source_doc.qty - (returned_qty_map.get("qty") or 0))
 			target_doc.stock_qty = -1 * flt(source_doc.stock_qty - (returned_qty_map.get("stock_qty") or 0))
